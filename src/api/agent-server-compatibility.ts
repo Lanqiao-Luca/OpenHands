@@ -284,7 +284,8 @@ export function assertAgentServerVersionIsSupported(
  *  2. GET /server_info  — asserts the server meets the minimum version floor.
  *
  * Returns the display version string reported by the server, or `null` when
- * the server does not report a parseable version. Throws on any failure.
+ * the server does not report a parseable version. Health checks may opt in
+ * to continuing when the settings file cannot be read (HTTP 409).
  *
  * Used by both the backend health poller and the backend-form connection test
  * so that auth-check semantics (status codes, error messages) stay in one place.
@@ -292,6 +293,9 @@ export function assertAgentServerVersionIsSupported(
 export async function validateLocalBackend(
   backend: Pick<Backend, "host" | "apiKey">,
   timeout: number,
+  {
+    allowUnreadableSettings = false,
+  }: { allowUnreadableSettings?: boolean } = {},
 ): Promise<string | null> {
   const clientOptions = getAgentServerClientOptions({
     host: backend.host,
@@ -300,7 +304,13 @@ export async function validateLocalBackend(
   });
 
   try {
-    await new SettingsClient(clientOptions).getSettings();
+    try {
+      await new SettingsClient(clientOptions).getSettings();
+    } catch (error) {
+      if (!allowUnreadableSettings || !isSdkHttpStatusError(error, 409)) {
+        throw error;
+      }
+    }
     const serverInfo = await new ServerClient(clientOptions).getServerInfo();
     assertAgentServerVersionIsSupported(serverInfo);
     return getDisplayAgentServerVersion(serverInfo);

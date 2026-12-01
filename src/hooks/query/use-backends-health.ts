@@ -115,7 +115,9 @@ async function probeBackend(backend: Backend): Promise<true> {
     return true;
   }
 
-  await validateLocalBackend(backend, PROBE_TIMEOUT_MS);
+  await validateLocalBackend(backend, PROBE_TIMEOUT_MS, {
+    allowUnreadableSettings: true,
+  });
   return true;
 }
 

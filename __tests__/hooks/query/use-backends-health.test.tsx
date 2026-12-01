@@ -2,6 +2,7 @@ import {
   ServerClient,
   SettingsClient,
 } from "@openhands/typescript-client/clients";
+import { HttpError } from "@openhands/typescript-client";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
@@ -99,25 +100,47 @@ describe("useBackendsHealth", () => {
     expect(getCurrentCloudApiKeyMock).not.toHaveBeenCalled();
   });
 
-  it("reports disconnected when the local backend is below the compatible version floor", async () => {
-    getSettingsMock.mockResolvedValue({});
-    getServerInfoMock.mockResolvedValue({ version: "1.27.1" });
+  it("keeps a compatible local backend connected when its settings cannot be read", async () => {
+    getSettingsMock.mockRejectedValue(new HttpError(409, "Conflict"));
 
     const { result } = renderHook(() => useBackendsHealth([localBackend]), {
       wrapper,
     });
 
-    await waitFor(
-      () =>
+    await waitFor(() =>
+      expect(result.current[localBackend.id]).toMatchObject({
+        isConnected: true,
+        consecutiveFailures: 0,
+        disabled: false,
+      }),
+    );
+    expect(getServerInfoMock).toHaveBeenCalledOnce();
+    expect(window.localStorage.getItem(BACKEND_HEALTH_STORAGE_KEY)).toBeNull();
+  });
+
+  it.each([false, true])(
+    "reports disconnected below the compatible version floor (settings conflict: %s)",
+    async (settingsConflict) => {
+      if (settingsConflict) {
+        getSettingsMock.mockRejectedValue(new HttpError(409, "Conflict"));
+      } else {
+        getSettingsMock.mockResolvedValue({});
+      }
+      getServerInfoMock.mockResolvedValue({ version: "1.27.1" });
+
+      const { result } = renderHook(() => useBackendsHealth([localBackend]), {
+        wrapper,
+      });
+
+      await waitFor(() =>
         expect(result.current[localBackend.id]).toMatchObject({
           isConnected: false,
           lastError:
             "Agent Canvas requires agent-server 1.63.1 or newer; this backend is running 1.27.1. Please upgrade the agent-server backend.",
         }),
-      // Failing probes now retry a couple of times before settling.
-      { timeout: 3000 },
-    );
-  });
+      );
+    },
+  );
 
   it("reports disconnected when the local probe throws", async () => {
     getSettingsMock.mockRejectedValue(new Error("ECONNREFUSED"));
